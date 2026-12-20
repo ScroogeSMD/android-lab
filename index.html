@@ -2,64 +2,139 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Проверка устройства</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background: #101827;
-            color: white;
-            padding: 24px;
-        }
-        button {
-            padding: 15px 25px;
-            background: #2563eb;
-            color: white;
-            border: none;
-            border-radius: 10px;
-            font-size: 18px;
-        }
-        pre {
-            white-space: pre-wrap;
-            line-height: 1.8;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Android Lab</title>
+<style>
+    body {
+        background: #101827;
+        color: white;
+        font-family: Arial, sans-serif;
+        padding: 20px;
+    }
+    button {
+        background: #2563eb;
+        color: white;
+        padding: 14px 20px;
+        border: none;
+        border-radius: 8px;
+        margin: 5px;
+        font-size: 16px;
+    }
+    video {
+        width: 100%;
+        max-width: 500px;
+        background: black;
+        border-radius: 12px;
+    }
+    progress {
+        width: 100%;
+        max-width: 500px;
+        height: 25px;
+    }
+</style>
 </head>
 <body>
 
-<h1>Проверка устройства</h1>
-<button onclick="check()">Начать проверку</button>
-<pre id="result"></pre>
+<h1>Android Lab</h1>
+<p>Локальная проверка камеры и микрофона.</p>
+
+<button id="start">Включить камеру и микрофон</button>
+<button id="stop">Остановить</button>
+
+<p id="status">Ожидание запуска</p>
+
+<video id="video" autoplay playsinline muted></video>
+
+<h3>Уровень звука микрофона</h3>
+<progress id="level" max="100" value="0"></progress>
+
+<p id="screen"></p>
 
 <script>
-async function check() {
-    const result = document.getElementById("result");
-    result.textContent = "";
+const video = document.getElementById("video");
+const status = document.getElementById("status");
+const level = document.getElementById("level");
+const start = document.getElementById("start");
 
-    function log(text) {
-        result.textContent += text + "\n";
+let stream;
+let audioContext;
+let frame;
+
+document.getElementById("screen").textContent =
+    "Screen API: " +
+    Boolean(navigator.mediaDevices?.getDisplayMedia);
+
+async function stop() {
+    cancelAnimationFrame(frame);
+
+    if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
     }
 
-    log("HTTPS / Secure Context: " + window.isSecureContext);
-
-    log("Camera/Mic API: " +
-        Boolean(navigator.mediaDevices?.getUserMedia));
-
-    log("Screen API: " +
-        Boolean(navigator.mediaDevices?.getDisplayMedia));
-
-    for (const name of ["camera", "microphone"]) {
-        try {
-            const permission = await navigator.permissions.query({name});
-            log(name + ": " + permission.state);
-        } catch (error) {
-            log(name + ": проверка недоступна");
-        }
+    if (audioContext) {
+        await audioContext.close();
+        audioContext = null;
     }
 
-    log("Проверка завершена.");
+    video.srcObject = null;
+    level.value = 0;
+    status.textContent = "Остановлено";
+    start.disabled = false;
 }
+
+start.onclick = async () => {
+    start.disabled = true;
+
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: true
+        });
+
+        video.srcObject = stream;
+
+        audioContext = new AudioContext();
+        await audioContext.resume();
+
+        const source =
+            audioContext.createMediaStreamSource(stream);
+
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 1024;
+        source.connect(analyser);
+
+        const data = new Uint8Array(analyser.fftSize);
+
+        function update() {
+            analyser.getByteTimeDomainData(data);
+
+            let sum = 0;
+
+            for (const sample of data) {
+                const value = (sample - 128) / 128;
+                sum += value * value;
+            }
+
+            level.value = Math.min(
+                100,
+                Math.sqrt(sum / data.length) * 300
+            );
+
+            frame = requestAnimationFrame(update);
+        }
+
+        update();
+        status.textContent = "Камера и микрофон активны";
+
+    } catch (error) {
+        await stop();
+        status.textContent = "Ошибка: " + error.message;
+    }
+};
+
+document.getElementById("stop").onclick = stop;
 </script>
 
 </body>
